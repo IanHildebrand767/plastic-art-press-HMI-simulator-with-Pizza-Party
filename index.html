@@ -201,7 +201,7 @@ svg [data-a]{cursor:pointer}
     <button data-a="pizza" id="pizzabtn" style="background:#c2410c">🍕 Pizza Party</button>
     <button data-a="stk" id="stk" style="background:#7c2d12">Fault: stuck heater relay (section 1A)</button>
   </div>
-  <small>The vent fan has its own OFF / AUTO / ON switch on the HMI. In AUTO it starts above 30 °C, and it keeps running during an E-stop until it drops back below 30 °C. The jack is manual, so the HMI only reads pressure. The first 8 pumps just close the gap between the plates (0 psi); after contact each pump adds 1 psi. Open the release valve to lower the ram slowly (pressure drops first, then the plate), and close it at any time to stop. Above 5 psi a warning shows; above 15 psi the E-stop trips (you can keep pumping to test it). The E-stop also trips on over-temperature, the E-stop button, or the cabinet door opening. It cuts heater power, and the alarm clears by itself once the cause is gone (door closed, button released, pressure and temperature normal). Press START again to resume heating.</small>
+  <small>The vent fan has its own OFF / AUTO / ON switch on the HMI. In AUTO it starts above 30 °C, and it keeps running during an E-stop until it drops back below 30 °C. The jack is manual, so the HMI only reads pressure. The first 8 pumps just close the gap between the plates (0 psi); after contact each pump adds 1 psi. Open the release valve to lower the ram slowly (pressure drops first, then the plate), and close it at any time to stop. Above 5 psi a warning shows; above 15 psi the E-stop trips (you can keep pumping to test it). The E-stop also trips on over-temperature (a section more than 25 °C above its setpoint and still rising, e.g. a stuck relay, or above 520 °C absolute), the E-stop button, or the cabinet door opening. It cuts heater power, and the alarm clears by itself once the cause is gone (door closed, button released, pressure and temperature normal). Press START again to resume heating.</small>
 </div></div>
 </div>
 
@@ -2511,14 +2511,14 @@ var qrcode = function() {
 </script>
 <script>
 // ---- Editable constants (placeholders: replace with your real press values) ----
-const C={amb:22,spMin:100,spMax:500,over:520,
+const C={amb:22,spMin:100,spMax:500,over:520,dev:25, // dev: E-stop if a section is this many C above its setpoint and still rising (stuck relay); over = absolute backstop
+ 
   pWarn:5,pTrip:15,pCap:25,pScale:20,stroke:.125,bleedRate:3,lowerRate:.1, // bleedRate psi/s and lowerRate ram travel/s while the release valve is open; stroke = share of ram travel per pump before the plates touch (8 pumps),   // psi: warning above 5, E-stop above 15
   capTop:9250, // J/K thermal mass per top-plate section (5 heaters): reaches 200 C in ~20 min at full power
   capBot:6480, // J/K thermal mass per bottom-plate section (3 heaters): reaches 200 C in ~25 min (slightly slower)
   hw:600,      // W per heater
   loss:1.2,fanLoss:.2,fanOn:30,kp:.05,ki:.001,
-  lifeHrs:4,   // hours of full-power heating per heater (shortened for demo)
-  life0:[95,90,100,85,22,100,95,90]}; // hidden starting life %, heaters 1A-1..1A-5, 1B-1..1B-3
+  mtbfHrs:3}; // average hours of full-power heating before a fuse randomly blows (a fuse is binary: GOOD or BAD). Lower = blows more often
 // ---- Plastic / squeeze-flow model (placeholders: set to your real sheet size and material) ----
 const M={W:.61,H:.305,       // sheet size in m (24 x 12 in)
   mass:.6,rho:1050,          // kg of plastic loaded, melt density kg/m3 (polystyrene-like)
@@ -2548,7 +2548,7 @@ let S,sig='';
 
 // ---- Pizza Party automation ----
 // Realistic press-pizza: preheat ~220/200 C, light pressure, ~10 min cook once at temp
-const PIZZA = {topSp:220, botSp:200, cookMin:10, pressPsi:4};
+const PIZZA = {topSp:220, botSp:200, cookMin:10, pressPsi:4, thick:.010}; // thick = pizza thickness in m (stays constant: it doesn't squash)
 function startPizzaParty(){
   if(S.es){ S.msg='Clear E-stop before Pizza Party'; S.msgN=40; return; }
   S.run=false; S.rv=false; S.P=0; S.pos=0; S.btn=false; S.door=false;
@@ -2576,7 +2576,7 @@ function partyTick(dt){
     P.msg='Preheating – top '+top.toFixed(0)+' / bot '+bot.toFixed(0)+' °C (target '+PIZZA.topSp+'/'+PIZZA.botSp+')';
     if(top>=PIZZA.topSp-8 && bot>=PIZZA.botSp-8){
       S.pos=0; S.P=0; S.rv=false;
-      S.pl={on:true,Tp:C.amb,A:M.Af*0.92,h:M.V/(M.Af*0.92),pizza:true};
+      S.pl={on:true,Tp:C.amb,A:M.Af*0.92,h:PIZZA.thick,pizza:true};
       P.stage='close'; P.msg='Pizza loaded – closing press…';
       S.msg='🍕 Pizza loaded – closing press'; S.msgN=30;
     }
@@ -2606,9 +2606,9 @@ function partyTick(dt){
 }
 
 function init(){
-  S={run:false,sp:{top:170,bot:155},fanMode:'auto',pl:{on:false,Tp:C.amb,A:M.A0,h:M.V/M.A0},msg:'',msgN:0,P:0,pos:0,rv:false,t:0,fan:false,paused:false,es:null,btn:false,door:false,al:{},party:null,
+  S={run:false,sp:{top:170,bot:155},fanMode:'auto',pl:{on:false,Tp:C.amb,A:M.A0,h:M.V/M.A0},msg:'',msgN:0,P:0,pos:0,rv:false,t:0,fan:false,paused:!!(S&&S.paused),es:null,btn:false,door:false,al:{},party:null,
      z:[0,1,2,3].map(()=>({T:C.amb,en:true,d:0,I:0,stuck:false})),
-     h:C.life0.map(l=>({life:l,fuse:true}))};
+     h:Array.from({length:8},()=>({fuse:true}))};
   [0,1,2,3].forEach(i=>{$('he'+i).textContent='ON';$('he'+i).classList.add('on')});
   sig='';
 }
@@ -2617,7 +2617,9 @@ function trip(r){ if(S.es) return; S.es=r; S.run=false; raise('es','E-STOP: '+r)
 
 function chk(){
   if(!S.es){
+    const dv=S.z.findIndex((z,i)=>z.T>S.sp[i<2?'top':'bot']+C.dev&&z.dT>0);
     if(S.z.some(z=>z.T>C.over)) trip('OVER-TEMP (>'+C.over+'°C)');
+    else if(dv>=0) trip('OVER-TEMP: section '+ZN[dv]+' is '+Math.round(S.z[dv].T-S.sp[dv<2?'top':'bot'])+'°C above setpoint');
     else if(S.P>C.pTrip) trip('OVER-PRESSURE (>'+C.pTrip+' psi)');
   } else if(!S.btn&&!S.door&&S.P<=C.pTrip&&S.z.every(z=>z.T<C.over&&!z.stuck)){
     S.es=null;delete S.al.es;
@@ -2640,20 +2642,22 @@ function tick(){
       z.d=clamp(C.kp*e+C.ki*z.I,0,1);
     } else {z.d=0;z.I=0}
     const loss=C.loss+(S.fan?C.fanLoss:0);
+    const T0=z.T;
     z.T+=(z.d*live*C.hw-loss*(z.T-C.amb))/(i<2?C.capTop:C.capBot)*dt;
+    z.dT=z.T-T0;
   });
   S.h.forEach((H,h)=>{
     if(!H.fuse) return;
     const du=HW[h].reduce((n,x)=>n+x[1]*S.z[x[0]].d,0);
-    if(du>0){H.life-=du*dt/(C.lifeHrs*3600)*100;
-      if(H.life<=0){H.life=0;H.fuse=false;raise('f'+h,'FUSE BLOWN '+hid(h)+' – REPLACE HEATER')}}
+    // random failure: only while the heater is drawing current, more likely the harder it works
+    if(du>0&&Math.random()<1-Math.exp(-du*dt/(C.mtbfHrs*3600))){H.fuse=false;raise('f'+h,'FUSE BLOWN '+hid(h)+' – REPLACE HEATER')}
   });
   // plastic: warms toward the plates; squeeze flow (Stefan) once molten, closed and pressurized
   const PL=S.pl;
   if(PL.on){
     const bot=(S.z[2].T+S.z[3].T)/2,top=(S.z[0].T+S.z[1].T)/2;
     PL.Tp+=((S.pos>=1?(bot+top)/2:bot)-PL.Tp)*(1-Math.exp(-dt/M.tauPl));
-    if(S.pos>=1&&S.P>0&&PL.Tp>=M.tFlow&&PL.A<M.Af){
+    if(!PL.pizza&&S.pos>=1&&S.P>0&&PL.Tp>=M.tFlow&&PL.A<M.Af){
       const mu=Math.max(M.muMin,M.mu0*Math.exp(M.B*(1/(PL.Tp+273.15)-1/(M.Tref+273.15))));
       const F=S.P*6894.76*M.Af;                       // platen pressure x plate area
       PL.h=Math.pow(Math.pow(PL.h,-4)+8*Math.PI*F/(3*mu*M.V*M.V)*dt,-.25);
@@ -2676,7 +2680,7 @@ function plShape(A){const W=M.W,w=M.H;
   return{L:W,w,r:Math.sqrt(Math.max(0,(w*W-A)/(4-Math.PI)))};
 }
 const plMelt=()=>clamp((S.pl.Tp-100)/(M.tFlow-100),0,1);
-const plHpx=()=>S.pl.on?(M.Hbed+(S.pl.h-M.Hbed)*plMelt())*400:0;
+const plHpx=()=>S.pl.on&&S.pl.pizza?S.pl.h*400:S.pl.on?(M.Hbed+(S.pl.h-M.Hbed)*plMelt())*400:0;
 function plRefresh(){
   const P=S.pl,melt=plMelt(),px=360/M.W,sh=plShape(P.A);
   const prog=clamp((P.A-M.A0)/(M.Af-M.A0),0,1),full=P.A>=M.Af*0.999;
@@ -2769,8 +2773,9 @@ function refresh(){
   $('rvb').style.background=S.rv?'#d97706':'';
   $('stk').textContent=S.z[0].stuck?'Clear stuck relay (section 1A)':'Fault: stuck heater relay (section 1A)';
   S.h.forEach((H,h)=>{
-    $('ms'+h).textContent=H.fuse?'OK':'REPLACE';
+    $('ms'+h).textContent=H.fuse?'GOOD':'BAD';
     $('ms'+h).style.color=H.fuse?'#22c55e':'#ef4444';
+    $('fz'+h).firstChild.textContent=hid(h)+' – fuse '+(H.fuse?'GOOD':'BAD');
     $('hc'+h).setAttribute('fill',H.fuse?'#f59e0b':'#dc2626');
     $('fz'+h).setAttribute('fill',H.fuse?'#22c55e':'#dc2626');
   });
@@ -2835,7 +2840,7 @@ document.addEventListener('click',e=>{
       break;
     case 'door': S.door=!S.door; if(S.door) trip('CABINET OPENED'); break;
     case 'estop': S.btn=!S.btn; if(S.btn) trip('E-STOP PRESSED'); break;
-    case 'rep': if(S.door){const h=+b.dataset.i;S.h[h]={life:100,fuse:true};delete S.al['f'+h];sig='';} break;
+    case 'rep': if(S.door){const h=+b.dataset.i;S.h[h]={fuse:true};delete S.al['f'+h];sig='';} break;
     case 'pizza': startPizzaParty(); break;
   }
   chk();refresh();
